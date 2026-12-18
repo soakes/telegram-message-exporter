@@ -98,10 +98,18 @@ jobs:
           merged=0
           updated=0
           skipped=0
-          unchecked=0
+          failed=0
 
           escape_markdown() {
             printf '%s' "$1" | sed 's/|/\\|/g'
+          }
+
+          # A problem fails the run and goes in the issue the last step keeps (automated-pr-issue.sh).
+          problem() {
+            failed=$((failed + 1))
+            printf '::error::#%s: %s\n' "${pr_number}" "$(printf '%s' "$1" | sed 's/%/%25/g')"
+            printf '| [#%s](%s) | failed | %s |\n' "${pr_number}" "${url}" "$(escape_markdown "$1")" >> "${GITHUB_STEP_SUMMARY}"
+            printf '#%s: %s\n' "${pr_number}" "$1" >> "${RUNNER_TEMP}/merge-sweep-problems"
           }
 
           successful_validation_url() {
@@ -240,14 +248,10 @@ jobs:
             check=0
             verdict="$(bash .github/scripts/automated-pr.sh "${DEFAULT_BRANCH}" "${head_sha}" 2>&1)" || check=$?
             if [ "${check}" -gt 1 ]; then
-              unchecked=$((unchecked + 1))
-              detail="Couldn't check its commits, so it wasn't merged: ${verdict}"
-              printf '::error::#%s: %s\n' "${pr_number}" "$(printf '%s' "${detail}" | sed 's/%/%25/g')"
-              printf '| [#%s](%s) | failed | %s |\n' "${pr_number}" "${url}" "$(escape_markdown "${detail}")" >> "${GITHUB_STEP_SUMMARY}"
-              printf '#%s: %s\n' "${pr_number}" "${verdict}" >> "${RUNNER_TEMP}/automated-pr-errors"
+              problem "Couldn't check its commits, so it wasn't merged: ${verdict}"
               continue
             fi
-            printf '#%s\n' "${pr_number}" >> "${RUNNER_TEMP}/automated-pr-checked"
+            printf '#%s\n' "${pr_number}" >> "${RUNNER_TEMP}/merge-sweep-clean"
             if [ "${check}" -eq 1 ]; then
               skipped=$((skipped + 1))
               detail="Left for a person to review and merge: ${verdict}"
@@ -275,15 +279,13 @@ jobs:
               merged=$((merged + 1))
               printf '| [#%s](%s) | merged | Squash-merged the exact validated head revision. |\n' "${pr_number}" "${url}" >> "${GITHUB_STEP_SUMMARY}"
             else
-              skipped=$((skipped + 1))
-              detail="$(printf '%s' "${merge_output}" | tail -n1)"
-              printf '| [#%s](%s) | skipped | %s |\n' "${pr_number}" "${url}" "$(escape_markdown "${detail}")" >> "${GITHUB_STEP_SUMMARY}"
+              problem "GitHub refused the merge: $(printf '%s' "${merge_output}" | tail -n1)"
             fi
           done <<< "${prs}"
 
           printf '\nMerged: %s\n\nUpdated for revalidation: %s\n\nSkipped: %s\n' "${merged}" "${updated}" "${skipped}" >> "${GITHUB_STEP_SUMMARY}"
-          if [ "${unchecked}" -ne 0 ]; then
-            printf '\nCould not check: %s\n' "${unchecked}" >> "${GITHUB_STEP_SUMMARY}"
+          if [ "${failed}" -ne 0 ]; then
+            printf '\nFailed: %s\n' "${failed}" >> "${GITHUB_STEP_SUMMARY}"
             exit 1
           fi
 
@@ -321,11 +323,12 @@ jobs:
           fi
           echo "No Dependabot update job failed since ${since}." >> "${GITHUB_STEP_SUMMARY}"
 
-      - name: Report pull requests whose commits couldn't be checked
-        if: always()
+      - name: Report what needs attention
+        if: ${{ !cancelled() }}
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          JOB_STATUS: ${{ job.status }}
         run: |
-          bash .github/scripts/automated-pr-issue.sh "${RUNNER_TEMP}/automated-pr-checked" \
-            "${RUNNER_TEMP}/automated-pr-errors"
+          bash .github/scripts/automated-pr-issue.sh "${RUNNER_TEMP}/merge-sweep-clean" \
+            "${RUNNER_TEMP}/merge-sweep-problems"
