@@ -37,6 +37,7 @@ permissions:
   actions: write
   checks: read
   contents: write
+  issues: write
   pull-requests: write
   statuses: read
 
@@ -97,6 +98,7 @@ jobs:
           merged=0
           updated=0
           skipped=0
+          unchecked=0
 
           escape_markdown() {
             printf '%s' "$1" | sed 's/|/\\|/g'
@@ -235,7 +237,18 @@ jobs:
             fi
 
             # A squash merge makes a person's commit pushed onto this branch Dependabot's on main.
-            if ! verdict="$(bash .github/scripts/automated-pr.sh "${DEFAULT_BRANCH}" "${head_sha}")"; then
+            check=0
+            verdict="$(bash .github/scripts/automated-pr.sh "${DEFAULT_BRANCH}" "${head_sha}" 2>&1)" || check=$?
+            if [ "${check}" -gt 1 ]; then
+              unchecked=$((unchecked + 1))
+              detail="Couldn't check its commits, so it wasn't merged: ${verdict}"
+              printf '::error::#%s: %s\n' "${pr_number}" "$(printf '%s' "${detail}" | sed 's/%/%25/g')"
+              printf '| [#%s](%s) | failed | %s |\n' "${pr_number}" "${url}" "$(escape_markdown "${detail}")" >> "${GITHUB_STEP_SUMMARY}"
+              printf '#%s: %s\n' "${pr_number}" "${verdict}" >> "${RUNNER_TEMP}/automated-pr-errors"
+              continue
+            fi
+            printf '#%s\n' "${pr_number}" >> "${RUNNER_TEMP}/automated-pr-checked"
+            if [ "${check}" -eq 1 ]; then
               skipped=$((skipped + 1))
               detail="Left for a person to review and merge: ${verdict}"
               printf '#%s skipped: %s\n' "${pr_number}" "${detail}"
@@ -269,6 +282,10 @@ jobs:
           done <<< "${prs}"
 
           printf '\nMerged: %s\n\nUpdated for revalidation: %s\n\nSkipped: %s\n' "${merged}" "${updated}" "${skipped}" >> "${GITHUB_STEP_SUMMARY}"
+          if [ "${unchecked}" -ne 0 ]; then
+            printf '\nCould not check: %s\n' "${unchecked}" >> "${GITHUB_STEP_SUMMARY}"
+            exit 1
+          fi
 
       - name: Report failed Dependabot update jobs
         if: ${{ !cancelled() && github.event_name != 'workflow_run' }}
@@ -303,3 +320,12 @@ jobs:
             exit 1
           fi
           echo "No Dependabot update job failed since ${since}." >> "${GITHUB_STEP_SUMMARY}"
+
+      - name: Report pull requests whose commits couldn't be checked
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          bash .github/scripts/automated-pr-issue.sh "${RUNNER_TEMP}/automated-pr-checked" \
+            "${RUNNER_TEMP}/automated-pr-errors"
