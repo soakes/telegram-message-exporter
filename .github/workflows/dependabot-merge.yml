@@ -2,7 +2,8 @@ name: Dependabot Merge
 
 run-name: "Dependabot Merge${{ github.event.workflow_run.pull_requests[0].number && format(' - PR #{0}', github.event.workflow_run.pull_requests[0].number) || format(' - {0} scan', github.event_name) }}"
 
-# Merges a Dependabot pull request once Build and Validate has passed on its exact head.
+# Merges a Dependabot pull request once Build and Validate has passed on its exact head and
+# every commit on its branch is one GitHub signed for a bot (.github/scripts/automated-pr.sh).
 # It does not use GitHub's auto-merge setting, which is off for this repository.
 #
 # The main ruleset requires branches to be up to date, and Dependabot only rebases a
@@ -10,7 +11,7 @@ run-name: "Dependabot Merge${{ github.event.workflow_run.pull_requests[0].number
 # branch is refreshed by merging main into it with [dependabot skip] in the commit
 # message; Dependabot keeps rebasing and regenerating over marked commits, but stops
 # after an unmarked one. A push made with GITHUB_TOKEN starts no pull_request run, so
-# without DEPENDABOT_AUTOMERGE_TOKEN the refreshed branch is validated by dispatching
+# without AUTOMATION_AUTOMERGE_TOKEN the refreshed branch is validated by dispatching
 # Build and Validate on it, and that run brings this workflow back.
 #
 # The daily scan, after Dependabot's morning run, revisits pull requests that no
@@ -52,9 +53,15 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
+      - name: Check out trusted main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+
       - name: Review and merge validated Dependabot pull requests
         env:
-          AUTOMERGE_TOKEN: ${{ secrets.DEPENDABOT_AUTOMERGE_TOKEN }}
+          AUTOMERGE_TOKEN: ${{ secrets.AUTOMATION_AUTOMERGE_TOKEN }}
           DEFAULT_GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
@@ -223,6 +230,15 @@ jobs:
             if [ "${mergeable}" != "MERGEABLE" ] || [ "${merge_state_status}" != "CLEAN" ]; then
               skipped=$((skipped + 1))
               detail="Merge state is ${merge_state_status} (${mergeable}); manual attention or fresh validation is required."
+              printf '| [#%s](%s) | skipped | %s |\n' "${pr_number}" "${url}" "$(escape_markdown "${detail}")" >> "${GITHUB_STEP_SUMMARY}"
+              continue
+            fi
+
+            # A squash merge makes a person's commit pushed onto this branch Dependabot's on main.
+            if ! verdict="$(bash .github/scripts/automated-pr.sh "${DEFAULT_BRANCH}" "${head_sha}")"; then
+              skipped=$((skipped + 1))
+              detail="Left for a person to review and merge: ${verdict}"
+              printf '#%s skipped: %s\n' "${pr_number}" "${detail}"
               printf '| [#%s](%s) | skipped | %s |\n' "${pr_number}" "${url}" "$(escape_markdown "${detail}")" >> "${GITHUB_STEP_SUMMARY}"
               continue
             fi
