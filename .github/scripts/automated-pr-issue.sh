@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# Keep an issue open while a merge sweep has a problem someone needs to look at: a commit check
-# that couldn't run (automated-pr.sh exiting 2), a merge GitHub refused, an approval that failed
-# or a run that failed. A failed run is mailed only to the account that started it, which nobody
-# reads, so the issue is how anyone hears about it. A pull request left for a person because a
-# person's commit is on it is the check working, and raises nothing.
+# Keep an issue open while a merge sweep has a problem someone needs to look at: a bot's pull
+# request whose validation failed on its current head, a commit check that couldn't run
+# (automated-pr.sh exiting 2), a merge GitHub refused, an approval that failed or a run that
+# failed. A failed run is mailed only to the account that started it, which nobody reads, so the
+# issue is how anyone hears about it. A pull request left for a person because a person's commit
+# is on it is the check working, and raises nothing.
 #
 # <clean> holds a "#<number>" line for each pull request the run went through without a problem,
 # and <problems> a "#<number>: <what went wrong>" line for each problem. Problems open the issue,
