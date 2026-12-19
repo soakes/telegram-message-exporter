@@ -15,8 +15,9 @@ run-name: "Dependabot Merge${{ github.event.workflow_run.pull_requests[0].number
 # Build and Validate on it, and that run brings this workflow back.
 #
 # The daily scan, after Dependabot's morning run, revisits pull requests that no
-# validation run brought back, and fails when a Dependabot update job failed since the
-# previous scan, so a broken updater is reported instead of skipping updates silently.
+# validation run brought back, reports one whose validation failed, and fails when a
+# Dependabot update job failed since the previous scan, so a broken updater is reported
+# instead of skipping updates silently.
 "on":
   workflow_dispatch:
   schedule:
@@ -123,6 +124,17 @@ jobs:
               | head -n1
           }
 
+          # "<what happened> <url>" when a head's newest run of a workflow didn't pass and none passed or is still going.
+          failed_run() {
+            gh api "repos/${GH_REPO}/actions/runs?head_sha=$2&per_page=100" --jq '
+              [.workflow_runs[] | select(.name == "'"$1"'" and (.event == "pull_request" or .event == "workflow_dispatch"))]
+              | select(length > 0 and all(.[]; .status == "completed" and .conclusion != "success"))
+              | max_by(.id)
+              | ({failure: "failed", timed_out: "timed out", startup_failure: "failed to start",
+                  action_required: "is waiting for approval", cancelled: "was cancelled"}[.conclusion] // empty)
+                + " " + .html_url'
+          }
+
           while IFS= read -r pr_number; do
             [ -n "${pr_number}" ] || continue
 
@@ -219,6 +231,11 @@ jobs:
             else
               validation_url="$(successful_validation_url "${head_sha}")"
               if [ -z "${validation_url}" ]; then
+                failure="$(failed_run "Build and Validate" "${head_sha}")"
+                if [ -n "${failure}" ]; then
+                  problem "Build and Validate ${failure% *} on its current head ${head_sha:0:7}, so it isn't merged: ${failure##* }"
+                  continue
+                fi
                 skipped=$((skipped + 1))
                 printf '| [#%s](%s) | skipped | Build and Validate has not succeeded for the current PR head. |\n' "${pr_number}" "${url}" >> "${GITHUB_STEP_SUMMARY}"
                 continue
