@@ -11,8 +11,9 @@ run-name: "Dependabot Merge${{ github.event.workflow_run.pull_requests[0].number
 # branch is refreshed by merging main into it with [dependabot skip] in the commit
 # message; Dependabot keeps rebasing and regenerating over marked commits, but stops
 # after an unmarked one. A push made with GITHUB_TOKEN starts no pull_request run, so
-# without AUTOMATION_AUTOMERGE_TOKEN the refreshed branch is validated by dispatching
-# Build and Validate on it, and that run brings this workflow back.
+# without AUTOMATION_AUTOMERGE_TOKEN Build and Validate is dispatched on the refreshed
+# branch. A GITHUB_TOKEN dispatch fires no workflow_run either, so the next daily scan
+# merges it once that run passes. A refused merge or a failed dispatch fails the run.
 #
 # The daily scan, after Dependabot's morning run, revisits pull requests that no
 # validation run brought back, reports one whose validation failed, and fails when a
@@ -193,16 +194,15 @@ jobs:
                   -f commit_message="Merge ${DEFAULT_BRANCH} into ${head_ref} [dependabot skip]" 2>&1
               )"; then
                 if [ -n "${refresh_output}" ]; then
-                  updated=$((updated + 1))
                   detail="Merged ${DEFAULT_BRANCH} into the branch; waiting for fresh validation."
                   if [ -z "${AUTOMERGE_TOKEN:-}" ]; then
-                    if gh workflow run build-and-validate.yml --ref "${head_ref}"; then
-                      detail="${detail} Dispatched Build and Validate on the refreshed branch."
-                    else
-                      detail="${detail} Could not dispatch Build and Validate; the daily scan retries."
-                      echo "::warning::PR #${pr_number}: could not dispatch Build and Validate on ${head_ref}."
+                    if ! gh workflow run build-and-validate.yml --ref "${head_ref}"; then
+                      problem "Merged ${DEFAULT_BRANCH} into the branch but couldn't dispatch Build and Validate on it; run it on ${head_ref} by hand."
+                      continue
                     fi
+                    detail="${detail} Dispatched Build and Validate on the refreshed branch; the next daily scan merges it once that passes."
                   fi
+                  updated=$((updated + 1))
                   printf '| [#%s](%s) | updated | %s |\n' "${pr_number}" "${url}" "$(escape_markdown "${detail}")" >> "${GITHUB_STEP_SUMMARY}"
                 else
                   skipped=$((skipped + 1))
@@ -212,10 +212,7 @@ jobs:
                 skipped=$((skipped + 1))
                 printf '| [#%s](%s) | conflict | Conflicts with %s; Dependabot rebases conflicting pull requests itself. |\n' "${pr_number}" "${url}" "${DEFAULT_BRANCH}" >> "${GITHUB_STEP_SUMMARY}"
               else
-                skipped=$((skipped + 1))
-                detail="Could not merge ${DEFAULT_BRANCH} into the stale branch: $(printf '%s' "${refresh_output}" | tail -n1)"
-                echo "::warning::PR #${pr_number}: ${detail}"
-                printf '| [#%s](%s) | skipped | %s |\n' "${pr_number}" "${url}" "$(escape_markdown "${detail}")" >> "${GITHUB_STEP_SUMMARY}"
+                problem "Couldn't merge ${DEFAULT_BRANCH} into the stale branch: $(printf '%s' "${refresh_output}" | tail -n1)"
               fi
               continue
             fi
