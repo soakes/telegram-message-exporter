@@ -17,20 +17,21 @@
 # squash merges only. GitHub's verdict comes from its commits API through gh, so a workflow needs
 # GH_TOKEN. A commit it can't get a verdict on counts as a person's.
 #
-# A commit counts as release-bearing if any netspeedy repository's next-release.sh would release
-# it: the union of their types (feat, fix, perf, revert, container, build, deps, packaging and
-# release), plus breaking changes. So it never treats a commit as non-releasing that one of them
-# would release. In a repository that counts fewer types, a person's commit of one of the others
-# holds a bot-only release at the candidate, which is the safe side to err on.
+# A commit counts as release-bearing if the next-release.sh of any repository carrying this script
+# would release it: the union of their types (feat, fix, perf, revert, container, build, deps,
+# packaging and release), plus breaking changes. So it never treats a commit as non-releasing that
+# one of them would release. In a repository that counts fewer types, a person's commit of one of
+# the others holds a bot-only release at the candidate, which is the safe side to err on.
 #
 # It matches the author's email rather than their name. A squash merge takes the name from the PR
 # author's profile, which anyone can set to "dependabot[bot]", but the email is the account's
 # ID-prefixed noreply address, which nobody else can claim.
 #
-# The repositories' own workflows commit as netspeedybot; github-actions[bot] covers older commits
-# and anything squash-merged from a pull request GITHUB_TOKEN opened. netspeedybot is an account a
-# person could sign in to, so it's trusted here only because nobody commits or opens pull requests
-# as it by hand.
+# The repositories' own workflows commit as soakes[bot], the GitHub App installed on
+# them; github-actions[bot] covers anything squash-merged from a pull request GITHUB_TOKEN opened.
+# Nobody signs in as the App, but its private key mints tokens that can commit as it, so it's
+# trusted here only because that key is kept in the repositories' release Environments and nobody
+# uses it by hand.
 #
 # Usage: bash scripts/release/automated-only.sh [<since tag>] [<until ref>]
 #        bash scripts/release/automated-only.sh --commit <commit>
@@ -47,7 +48,7 @@ commits() {
       automated["49699333+dependabot[bot]@users.noreply.github.com"] = 1
       automated["29139614+renovate[bot]@users.noreply.github.com"] = 1
       automated["41898282+github-actions[bot]@users.noreply.github.com"] = 1
-      automated["45371234+netspeedybot@users.noreply.github.com"] = 1
+      automated["372383869+soakes[bot]@users.noreply.github.com"] = 1
     }
     {
       commit = $1
